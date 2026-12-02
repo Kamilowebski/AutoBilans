@@ -36,3 +36,5 @@ Kod AutoBilansu jest dostępny na licencji [MIT](LICENSE).
 
 - [ZXing](https://github.com/zxing/zxing), używany do kodów kreskowych i QR, jest na licencji [Apache 2.0](assets/zxing-LICENSE.txt).
 - Źródło bazy stacji: [BenzynaMAPA.pl](https://benzynamapa.pl/api-docs/) + [OpenStreetMap](https://www.openstreetmap.org/copyright). Baza podlega [ODbL](https://opendatacommons.org/licenses/odbl/1-0/). Szczegóły pochodzenia i atrybucji zawiera dokumentacja źródła.
+
+- Znak Peugeot pochodzi z [Simple Icons](https://github.com/simple-icons/simple-icons/blob/15.0.0/icons/peugeot.svg) i identyfikuje markę samochodu. Znak towarowy należy do jego właściciela.

@@ -370,6 +370,12 @@ const vehicleBrands = {
   Toyota:['TO','#c51a37'], Volkswagen:['VW','#16497b'], Volvo:['VO','#455e78'],
   Inna:['','#53647c']
 };
+const vehicleBrandLogos = {Peugeot:'brands/peugeot.svg'};
+function brandMark(brand) {
+  const logo = vehicleBrandLogos[brand];
+  if (logo) return `<img class="brand-mark" src="${logo}" alt="">`;
+  return vehicleBrands[brand]?.[0] || icon('car');
+}
 const normalizeBrand = value => value.trim().toLocaleLowerCase('pl').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 function brandFor(car) {
   if (car?.brand) return car.brand;
@@ -520,9 +526,9 @@ function render() {
   const mileage = car ? currentMileage(car) : null;
   $('vehicle-detail').textContent = car ? [car.year,car.fuel,mileage == null ? '' : fuelNumber(mileage,0)+' km'].filter(Boolean).join(' · ') : '';
   const brand = brandFor(car);
-  const [mark,color] = vehicleBrands[brand] ?? vehicleBrands.Inna;
+  const [,color] = vehicleBrands[brand] ?? vehicleBrands.Inna;
   const brandButton = $('brand-button');
-  brandButton.innerHTML = mark ? `<span>${mark}</span>` : icon('car');
+  brandButton.innerHTML = brandMark(brand);
   brandButton.style.setProperty('--brand',color);
   brandButton.dataset.action = car ? 'car:'+car.id : 'car';
   const driving = car ? drivingForCar() : null;
@@ -585,7 +591,7 @@ function carForm(id) {
     `<fieldset class="brand-picker"><legend>Wybierz markę pojazdu</legend>
     <label>Szukaj marki<input id="brand-search" type="search" placeholder="np. Peugeot" autocomplete="off"></label>
     <div class="brand-grid">
-    ${Object.entries(vehicleBrands).map(([brand,[mark,color]])=>`<label class="brand-option" data-brand="${brand}"><input type="radio" name="brand" value="${brand}" ${brand===brandFor(car)?'checked':''}><span style="--brand:${color}"><strong>${mark || icon('car')}</strong>${brand}</span></label>`).join('')}</div><p id="brand-empty" class="sub" role="status" hidden>Brak pasujących marek. Wyczyść wyszukiwanie, aby wybrać opcję „Inna”.</p></fieldset>`+
+    ${Object.entries(vehicleBrands).map(([brand,[,color]])=>`<label class="brand-option" data-brand="${brand}"><input type="radio" name="brand" value="${brand}" ${brand===brandFor(car)?'checked':''}><span style="--brand:${color}"><strong>${brandMark(brand)}</strong>${brand}</span></label>`).join('')}</div><p id="brand-empty" class="sub" role="status" hidden>Brak pasujących marek. Wyczyść wyszukiwanie, aby wybrać opcję „Inna”.</p></fieldset>`+
     input('Marka i model','name',car?.name,'required maxlength="70" placeholder="np. Toyota Corolla"')+
     input('Numer rejestracyjny (opcjonalnie)','registration',car?.registration,'maxlength="16"')+
     input('Rok produkcji (opcjonalnie)','year',car?.year,`type="number" min="1886" max="${new Date().getFullYear()+1}"`)+

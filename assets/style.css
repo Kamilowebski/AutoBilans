@@ -268,3 +268,6 @@ dialog[open] #form { animation: fade-up .3s cubic-bezier(.22,1,.36,1) both; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.brand-mark { display: block; width: 28px; height: 28px; object-fit: contain; }
+.brand-control .brand-mark { width: 30px; height: 30px; filter: invert(1); }
