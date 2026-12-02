@@ -69,7 +69,14 @@ public final class DashboardWidget extends AppWidgetProvider {
         JSONArray service = car.optJSONArray("service");
         for (int i = 0; service != null && i < service.length(); i++) {
             JSONObject item = service.optJSONObject(i);
-            if (item != null) best = choose(best, item.optString("name"), item.optString("date"), today);
+            if (item == null || !item.isNull("completed")) continue;
+            try {
+                LocalDate first = LocalDate.parse(item.optString("date"));
+                LocalDate target = DeadlineReminders.nextOccurrence(first, DeadlineReminders.repeatDays(item), today);
+                best = choose(best, item.optString("name"), target.toString(), today);
+            } catch (DateTimeParseException ignored) {
+                // Mileage-only reminders have no calendar date.
+            }
         }
         if (best == null) return "Brak terminów z datą";
         String date = best.date.equals(today) ? "Dzisiaj" : best.date.format(DATE_FORMAT);

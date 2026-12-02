@@ -13,6 +13,7 @@ import android.net.Uri;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.HashMap;
@@ -84,21 +85,29 @@ public final class DeadlineReminders extends BroadcastReceiver {
                 for (String type : TYPES) {
                     String title = type.equals("inspection") ? "Przegląd techniczny" : "Koniec OC";
                     next = Math.min(next, checkDate(context, carId + ":" + type, carName, title,
-                        car.optString(type), now, canNotify, delivered));
+                        car.optString(type), 0, DAYS_BEFORE, now, canNotify, delivered));
                 }
                 int odometer = Math.max(car.optInt("odometer", -1), mileage.getOrDefault(carId, -1));
                 JSONArray service = car.optJSONArray("service");
                 for (int j = 0; service != null && j < service.length(); j++) {
                     JSONObject reminder = service.optJSONObject(j);
-                    if (reminder == null) continue;
+                    if (reminder == null || !reminder.isNull("completed")) continue;
+                    boolean active = !reminder.optBoolean("disabled");
                     String key = carId + ":service:" + reminder.optString("id");
                     String title = reminder.optString("name");
-                    next = Math.min(next, checkDate(context, key, carName, title,
-                        reminder.optString("date"), now, canNotify, delivered));
+                    int lead = reminder.optInt("lead", -1);
+                    if (active) {
+                        next = Math.min(next, checkDate(context, key, carName, title, reminder.optString("date"),
+                            repeatDays(reminder), lead >= 0 ? new int[] {lead, 0} : DAYS_BEFORE, now, canNotify, delivered));
+                    }
                     int target = reminder.optInt("odometer", -1);
+                    int step = reminder.optInt("repeatEvery", 0);
+                    if (target >= 0 && odometer >= target && step > 0 && "km".equals(reminder.optString("repeatUnit"))) {
+                        target += (odometer - target) / step * step;
+                    }
                     if (target >= 0 && odometer >= target) {
                         String mileageKey = key + ":km:" + target;
-                        if (mileageDelivered.contains(mileageKey) || canNotify) {
+                        if (mileageDelivered.contains(mileageKey) || (active && canNotify)) {
                             reached.add(mileageKey);
                             if (!mileageDelivered.contains(mileageKey)) {
                                 notify(context, mileageKey, title, carName + " · Osiągnięto limit " + target + " km");
@@ -125,8 +134,39 @@ public final class DeadlineReminders extends BroadcastReceiver {
         }
     }
 
+    static int repeatDays(JSONObject reminder) {
+        int count = reminder.optInt("repeatEvery", 0);
+        String unit = reminder.optString("repeatUnit");
+        if ("days".equals(unit) && count > 0 && count <= 3650) return count;
+        if ("weeks".equals(unit) && count > 0 && count <= 520) return count * 7;
+        return 0;
+    }
+
+    static LocalDate nextOccurrence(LocalDate first, int interval, LocalDate today) {
+        long elapsed = ChronoUnit.DAYS.between(first, today);
+        return interval > 0 && elapsed > 0 ? first.plusDays(((elapsed + interval - 1) / interval) * interval) : first;
+    }
+
+    static String history(Context context) {
+        return context.getSharedPreferences("deadline_delivery", Context.MODE_PRIVATE).getString("history", "[]");
+    }
+
+    private static void recordNotification(Context context, String key, String title, String text) {
+        try {
+            JSONArray previous = new JSONArray(history(context));
+            JSONArray updated = new JSONArray();
+            updated.put(new JSONObject().put("car", key.split(":", 2)[0]).put("title", title)
+                .put("text", text).put("date", LocalDate.now().toString()));
+            for (int i = 0; i < Math.min(previous.length(), 59); i++) updated.put(previous.get(i));
+            context.getSharedPreferences("deadline_delivery", Context.MODE_PRIVATE)
+                .edit().putString("history", updated.toString()).apply();
+        } catch (JSONException ex) {
+            android.util.Log.w("AutoBilans", "Nie można zapisać historii powiadomień", ex);
+        }
+    }
+
     private static long checkDate(Context context, String key, String car, String title, String date,
-                                  ZonedDateTime now, boolean canNotify, Set<String> delivered) {
+                                  int interval, int[] offsets, ZonedDateTime now, boolean canNotify, Set<String> delivered) {
         LocalDate deadline;
         try {
             deadline = LocalDate.parse(date);
@@ -134,16 +174,21 @@ public final class DeadlineReminders extends BroadcastReceiver {
             return Long.MAX_VALUE;
         }
         long next = Long.MAX_VALUE;
-        for (int daysBefore : DAYS_BEFORE) {
-            ZonedDateTime due = reminderTime(deadline, daysBefore, now.getZone());
+        for (int daysBefore : offsets) {
+            LocalDate occurrence = nextOccurrence(deadline, interval, now.toLocalDate().plusDays(daysBefore));
+            ZonedDateTime due = reminderTime(occurrence, daysBefore, now.getZone());
             if (due.isAfter(now)) {
                 next = Math.min(next, due.toInstant().toEpochMilli());
             } else if (canNotify && due.toLocalDate().equals(now.toLocalDate())) {
-                String deliveryKey = key + ":" + deadline + ":" + daysBefore;
+                String deliveryKey = key + ":" + occurrence + ":" + daysBefore;
                 if (delivered.add(deliveryKey)) {
-                    String when = daysBefore == 0 ? "Dzisiaj" : daysBefore == 1 ? "Jutro" : "Za 7 dni";
-                    notify(context, deliveryKey, title, car + " · " + when + ", " + deadline.format(DISPLAY_DATE));
+                    String when = daysBefore == 0 ? "Dzisiaj" : daysBefore == 1 ? "Jutro" : "Za " + daysBefore + " dni";
+                    notify(context, deliveryKey, title, car + " · " + when + ", " + occurrence.format(DISPLAY_DATE));
                 }
+            }
+            if (interval > 0 && due.toLocalDate().equals(now.toLocalDate())) {
+                long following = due.plusDays(interval).toInstant().toEpochMilli();
+                next = Math.min(next, following);
             }
         }
         return next;
@@ -161,6 +206,7 @@ public final class DeadlineReminders extends BroadcastReceiver {
             .setCategory(Notification.CATEGORY_REMINDER).setAutoCancel(true).build();
         try {
             context.getSystemService(NotificationManager.class).notify(key, 1, notification);
+            recordNotification(context, key, title, text);
         } catch (SecurityException ex) {
             android.util.Log.w("AutoBilans", "Brak uprawnienia do powiadomień", ex);
         }

@@ -89,7 +89,7 @@ function drivingSummary(items, skipped = []) {
         totalCents += cents;
         const distance = tank.odometer-baseline.odometer;
         kilometers += distance;
-        intervals.push({date:tank.date, litersPer100:liters*100/distance});
+        intervals.push({id:tank.id,date:tank.date,distance,liters,litersPer100:liters*100/distance});
       }
     }
     baseline = tank;
@@ -123,11 +123,12 @@ function monthSeries(count) {
     return {key,label:date.toLocaleDateString('pl-PL',{month:'short'}),value:total(items.filter(item => item.date.startsWith(key)))};
   });
 }
-function chart(points, format) {
+function chart(points, format, highlightBest=false) {
+  const best = Math.min(...points.map(point=>point.value));
   const max = Math.max(1,...points.map(point => point.value));
   return `<div class="chart" style="--columns:${points.length}">${points.map(point => {
     const value = format(point.value);
-    return `<div class="column" title="${point.label} · ${value}"><span class="sr-only">${point.label} · ${value}</span><div class="bar-track" aria-hidden="true"><div class="bar" style="height:${100*point.value/max}%"></div></div><span aria-hidden="true">${point.label}</span></div>`;
+    return `<div class="column" title="${point.label} · ${value}"><span class="sr-only">${point.label} · ${value}</span><div class="bar-track" aria-hidden="true"><div class="bar ${highlightBest && point.value===best?'best':''}" style="height:${100*point.value/max}%"></div></div><span aria-hidden="true">${point.label}</span></div>`;
   }).join('')}</div>`;
 }
 const categoryLook = {
@@ -142,11 +143,15 @@ function deadlineRows(car, detailed=false) {
     return `<div class="row"><div class="row-main">${badge(type.icon,type.color)}<div><h3>${type.name}</h3><div class="sub ${tone}">${date ? dateLabel(date)+' · '+label : 'Brak terminu'}</div></div></div><div class="actions">${detailed && date ? `<button class="quiet" data-action="calendar:${key}">Do kalendarza</button>` : ''}${car ? `<button class="quiet" data-action="date:${key}" aria-label="${date?'Zmień':'Ustaw'} termin: ${type.name}">${date?'Zmień':'Ustaw'}</button>` : ''}</div></div>`;
   }).join('');
 }
-function expenseRows(items,editable=false) {
+function expenseRows(items,editable=false,intervals=[]) {
+  const measurements = new Map(intervals.map(interval=>[interval.id,interval]));
   if (!items.length) return '<p class="empty">Brak wydatków do wyświetlenia.</p>';
   return items.map(item => {
     const [glyph,tone] = categoryLook[item.category] ?? categoryLook.Inne;
-    const details = [dateLabel(item.date),item.workshop,item.station,item.liters ? fuelNumber(item.liters)+' l' : ''].filter(Boolean).map(esc).join(' · ');
+    const interval = measurements.get(item.id);
+    const details = [dateLabel(item.date),item.workshop,item.station,item.liters ? fuelNumber(item.liters)+' l' : '',
+      item.odometer == null ? '' : fuelNumber(item.odometer,0)+' km',
+      interval ? fuelNumber(interval.litersPer100)+' l/100 km' : ''].filter(Boolean).map(esc).join(' · ');
     return `<div class="row expense-row"><div class="row-main">${badge(glyph,tone)}<div><h3>${esc(item.note || item.category)}</h3><div class="sub">${details}</div></div></div>
       <span class="pill ${tone}">${esc(item.category)}</span><div class="actions"><span class="amount">${money(item.cents)}</span>${editable?`<button class="quiet" data-action="expense:${item.id}">Edytuj</button>`:''}</div></div>`;
   }).join('');
@@ -158,11 +163,15 @@ function expensePage(car) {
   const months = monthSeries(12);
   const year = today().slice(0,4);
   const summary = drivingForCar();
+  const relative = (value,previous,label) => previous ? ((value-previous)/previous*100).toLocaleString('pl-PL',{maximumFractionDigits:0,signDisplay:'always'})+'% vs '+label : '';
+  const thisMonth = total(monthItems());
+  const thisYear = total(items.filter(item=>item.date.startsWith(year)));
+  const lastYear = String(Number(year)-1);
   const choices = [...new Set(items.map(item => item.date.slice(0,7)))];
   const options = (values,selected,label) => values.map(value => `<option value="${esc(value)}" ${value===selected?'selected':''}>${esc(label(value))}</option>`).join('');
   return `<h1 class="sr-only">Wydatki</h1><div class="cards">
-    ${metric('Ten miesiąc',money(total(monthItems())))}
-    ${metric('Ten rok',money(total(items.filter(item => item.date.startsWith(year)))),year)}
+    ${metric('Ten miesiąc',money(thisMonth),relative(thisMonth,months.at(-2).value,months.at(-2).label))}
+    ${metric('Ten rok',money(thisYear),relative(thisYear,total(items.filter(item=>item.date.startsWith(lastYear))),lastYear)||year)}
     ${metric('Śr. miesięczny',money(months.reduce((sum,month) => sum + month.value,0)/12),'Ostatnie 12 miesięcy')}
     ${metric('Koszt paliwa / km',summary ? money(summary.centsPer100/100) : '—','Z pełnych odcinków')}
     </div><div class="dashboard-grid">
@@ -197,6 +206,7 @@ function stats(car) {
   const sum = total(annual);
   const mileage = currentMileage(car);
   const summary = drivingForCar();
+  const annualDistance = (summary?.intervals ?? []).filter(item=>item.date.startsWith(year)).reduce((sum,item)=>sum+item.distance,0);
   const palette = ['#2563eb','#10b981','#f59e0b','#8b5cf6','#ec4899','#0ea5e9','#64748b'];
   const breakdown = categories.map((name,i) => ({name,color:palette[i],value:total(annual.filter(item=>item.category===name))})).filter(item=>item.value);
   let percent = 0;
@@ -210,12 +220,14 @@ function stats(car) {
   return `<h1 class="sr-only">Statystyki</h1><div class="cards">
     ${metric('Roczny koszt',money(sum),year)}
     ${metric('Koszt paliwa / km',summary ? money(summary.centsPer100/100) : '—')}
-    ${metric('Wydatki w tym roku',annual.length)}
+    ${metric('Dystans w roku',annualDistance ? fuelNumber(annualDistance,0)+' km' : '—','Z pomiarów tankowania')}
     ${metric('Łączny przebieg',mileage == null ? '—' : fuelNumber(mileage,0)+' km')}
     </div><div class="split">
       <section class="card"><h2>Struktura wydatków ${year}</h2>${donut}</section>
       <section class="card"><h2>Koszty miesięczne</h2>${chart(monthSeries(6),money)}</section>
-    </div><section class="card list-panel spaced"><div class="card-title"><h2>Historia serwisu</h2></div>${expenseRows(items.filter(item=>item.category==='Serwis'),true)}</section>`;
+    </div><div class="split spaced"><section class="card list-panel"><div class="card-title"><h2>Historia serwisu</h2></div>${expenseRows(items.filter(item=>item.category==='Serwis'),true)}</section>
+    <section class="card"><div class="card-title"><h2>Dane pojazdu</h2>${button('car:'+car.id,'Edytuj','',true)}</div><dl class="vehicle-spec">
+    ${Object.entries({'Marka / model':car.name,'Numer rej.':car.registration,'Rok produkcji':car.year,...Object.fromEntries(Object.entries(vehicleFields).map(([key,label])=>[label,car[key]]))}).map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value||'—')}</dd></div>`).join('')}</dl></section></div>`;
 }
 const cardName = item => item.name || item.program;
 const skippedTanks = () => data.skippedTanks.filter(item => item.car === data.active);
@@ -246,18 +258,21 @@ function fuelPage() {
   const summary = drivingForCar();
   const tanks = expenses().filter(item=>item.category==='Paliwo');
   const year = today().slice(0,4);
-  const history = (summary?.intervals ?? []).slice(-8).map(item=>({
+  const yearIntervals = (summary?.intervals ?? []).filter(item=>item.date.startsWith(year));
+  const yearDistance = yearIntervals.reduce((sum,item)=>sum+item.distance,0);
+  const yearFuel = yearIntervals.reduce((sum,item)=>sum+item.liters,0);
+  const history = (summary?.intervals ?? []).filter(item=>daysUntil(item.date)>=-365).slice(-12).map(item=>({
     label:new Date(item.date+'T12:00:00').toLocaleDateString('pl-PL',{day:'numeric',month:'short'}),value:item.litersPer100
   }));
   const skipped = skippedTanks().sort((a,b) => b.date.localeCompare(a.date));
   return `<h1 class="sr-only">Spalanie</h1><div class="cards">
-    ${metric('Ostatni odcinek',history.length ? fuelNumber(history.at(-1).value)+' l/100 km' : '—','','positive')}
-    ${metric('Średnie spalanie',summary ? fuelNumber(summary.litersPer100)+' l/100 km' : '—')}
-    ${metric('Koszt paliwa / 100 km',summary ? money(summary.centsPer100) : '—')}
+    ${metric('Ostatni odcinek',summary ? fuelNumber(summary.intervals.at(-1).litersPer100)+' l/100 km' : '—',car.fuelTarget ? 'Norma: '+fuelNumber(car.fuelTarget,1)+' l/100 km' : '',summary && car.fuelTarget && summary.intervals.at(-1).litersPer100>car.fuelTarget ? 'danger' : 'positive')}
+    ${metric('Średnia roczna',yearDistance ? fuelNumber(yearFuel*100/yearDistance)+' l/100 km' : '—')}
+    ${metric('Dystans z pomiarów',yearDistance ? fuelNumber(yearDistance,0)+' km' : '—',year)}
     ${metric('Koszt paliwa w roku',money(total(tanks.filter(item=>item.date.startsWith(year)))),year)}
     </div><div class="dashboard-grid"><div>
-      <section class="card"><h2>Spalanie między tankowaniami</h2>${history.length ? chart(history,v=>fuelNumber(v)+' l/100 km') : '<p class="empty">Dodaj dwa tankowania do pełna z przebiegiem, aby zobaczyć spalanie.</p>'}</section>
-      <section class="card list-panel spaced"><div class="card-title"><h2>Historia tankowań</h2></div>${expenseRows(tanks,true)}</section>
+      <section class="card"><h2>Spalanie między tankowaniami</h2>${summary ? `<p class="sub">Średnio ${fuelNumber(summary.litersPer100)} l/100 km · ${money(summary.centsPer100)} / 100 km</p>` : ''}${history.length ? chart(history,v=>fuelNumber(v)+' l/100 km',true) : '<p class="empty">Dodaj dwa tankowania do pełna z przebiegiem, aby zobaczyć spalanie.</p>'}</section>
+      <section class="card list-panel spaced"><div class="card-title"><h2>Historia tankowań</h2></div>${expenseRows(tanks,true,summary?.intervals)}</section>
       ${skipped.length ? `<section class="card spaced"><h2>Pominięte tankowania</h2>${skipped.map(mark => `<div class="row"><div><h3>${esc(mark.fuel)}</h3><p class="sub">${dateLabel(mark.date)}${mark.odometer == null?'':' · '+mark.odometer+' km'}</p></div><button class="quiet" data-action="skip-tank:${mark.id}">Edytuj</button></div>`).join('')}</section>` : ''}
     </div><section class="card quick-panel"><h2>Tankowanie</h2><p class="sub">${esc(car.fuel || 'Typ paliwa nieustawiony')}</p>
       <div class="actions spaced">${button('tank','Dodaj tankowanie','plus')}${button('skip-tank','Pomiń tankowanie','',true)}${button('nearby','Stacje w Mapach','fuel',true)}${button('car:'+car.id,'Zmień typ paliwa','',true)}</div></section></div>`;
@@ -338,39 +353,92 @@ function currentMileage(car) {
   const readings = [car.odometer, ...expenses().map(item => item.odometer), ...skippedTanks().map(item => item.odometer)];
   return readings.reduce((highest,value) => Number.isInteger(value) && (highest == null || value > highest) ? value : highest,null);
 }
-function serviceSection(car, title = 'Serwis') {
-  const mileage = currentMileage(car);
-  const rows = (car.service ?? []).map(item => {
-    const remaining = item.odometer != null && mileage != null ? item.odometer-mileage : null;
-    const details = [];
-    if (item.date) details.push(dateLabel(item.date)+' · '+status(item.date)[0]);
-    if (item.odometer != null) {
-      details.push(fuelNumber(item.odometer,0)+' km');
-      if (remaining != null) details.push(remaining <= 0 ? 'Limit osiągnięty' : 'Pozostało '+fuelNumber(remaining,0)+' km');
-    }
-    return `<div class="row"><div class="row-main">${badge('wrench','orange')}<div><h3>${esc(item.name)}</h3>
-      <p class="sub">${details.join(' · ')}</p></div></div><button class="quiet" data-action="service:${item.id}">Edytuj</button></div>`;
-  }).join('');
-  return `<section class="card spaced">
-    <div class="card-title"><h2>${title}</h2>${button('service','Dodaj','plus',true)}</div>
-    <p class="sub">${mileage == null ? 'Brak zapisanego przebiegu' : 'Zapisany przebieg · '+fuelNumber(mileage,0)+' km'}</p>
-    ${rows || '<p class="empty">Dodaj np. wymianę oleju, filtrów lub opon.</p>'}
-  </section>`;
+const serviceCategories = ['Serwis','Przegląd','Ubezpieczenie','Opony','Inne'];
+const vehicleBrands = {
+  Toyota:['TO','#c51a37'], BMW:['BMW','#0066af'], Audi:['AU','#ad1630'],
+  Volkswagen:['VW','#16497b'], Ford:['FORD','#214f84'], Škoda:['ŠK','#42762c'], Inna:['','#53647c']
+};
+function brandFor(car) {
+  return car?.brand || Object.keys(vehicleBrands).find(name=>car?.name.toLocaleLowerCase('pl').startsWith(name.toLocaleLowerCase('pl'))) || 'Inna';
 }
-function serviceForm(id) {
+const vehicleFields = {engine:'Silnik', transmission:'Skrzynia biegów', vin:'VIN', color:'Kolor'};
+const addDays = (date,days) => {
+  const result = new Date(date+'T12:00:00');
+  result.setDate(result.getDate()+days);
+  return iso(result);
+};
+function reminderTarget(item, mileage) {
+  const after = item.repeatEvery || 0;
+  let {date,odometer} = item;
+  if ((item.repeatUnit === 'days' || item.repeatUnit === 'weeks') && after && date) {
+    const days = item.repeatUnit === 'weeks' ? after*7 : after;
+    date = addDays(date, Math.max(0, Math.ceil(-daysUntil(date)/days))*days);
+  }
+  if (item.repeatUnit === 'km' && after && mileage != null && odometer != null && mileage > odometer) {
+    odometer += Math.ceil((mileage-odometer)/after)*after;
+  }
+  return {date,odometer};
+}
+function reminderDetails(item,mileage) {
+  const {date,odometer} = reminderTarget(item,mileage);
+  const details = [];
+  if (date) details.push(dateLabel(date)+' · '+status(date)[0]);
+  if (odometer != null) {
+    details.push(fuelNumber(odometer,0)+' km');
+    if (mileage != null) details.push(odometer<=mileage ? 'Limit osiągnięty' : 'Pozostało '+fuelNumber(odometer-mileage,0)+' km');
+  }
+  if (item.repeatUnit && item.repeatEvery) details.push('Co '+item.repeatEvery+(item.repeatUnit==='km'?' km':item.repeatUnit==='weeks'?' tyg.':' dni'));
+  return details.join(' · ');
+}
+function serviceSection(car, reminders=false) {
+  const mileage = currentMileage(car);
+  const entries = (car.service ?? []).filter(item => !item.completed);
+  const rows = entries.map(item => `<div class="row"><div class="row-main">${badge(item.repeatUnit?'bell':'wrench','orange')}<div><h3>${esc(item.name)}</h3>
+      <p class="sub">${esc(reminderDetails(item,mileage))}</p></div></div><div class="actions reminder-actions">
+      ${reminders ? `<button class="toggle" role="switch" aria-label="Powiadomienia: ${esc(item.name)}" aria-checked="${!item.disabled}" data-action="toggle-service:${item.id}"></button>` : ''}
+      <button class="quiet" data-action="service:${item.id}">Edytuj</button>
+      ${!item.repeatUnit ? `<button class="quiet" data-action="complete-service:${item.id}">Zakończ</button>` : ''}</div></div>`).join('');
+  return `<section class="card spaced"><div class="card-title"><h2>${reminders?'Aktywne przypomnienia':'Dodatkowe terminy'}</h2>${button(reminders?'repeat-service':'service','Dodaj','plus',true)}</div>
+    ${rows || '<p class="empty">Dodaj np. wymianę oleju, filtrów lub opon.</p>'}</section>`;
+}
+function completedServices(car) {
+  const completed = (car.service ?? []).filter(item=>item.completed).sort((a,b)=>b.completed.localeCompare(a.completed));
+  return `<section class="card spaced"><h2>Historia – zrealizowane</h2>${completed.length ? completed.map(item=>`<div class="row"><div><h3>${esc(item.name)}</h3><p class="sub">${dateLabel(item.completed)}</p></div><button class="quiet" data-action="reopen-service:${item.id}">Przywróć</button></div>`).join(''):'<p class="empty">Brak zrealizowanych terminów.</p>'}</section>`;
+}
+function notificationHistory(car) {
+  let history = [];
+  try { history = JSON.parse(native.notificationHistory()).filter(item=>item.car===car.id).slice(0,10); } catch {}
+  return `<section class="card spaced"><h2>Ostatnie powiadomienia</h2>${history.length ? history.map(item=>`<div class="row"><div class="row-main">${badge('bell')}<div><h3>${esc(item.title)}</h3><p class="sub">${esc(item.text)}</p></div></div><span class="sub">${esc(dateLabel(item.date))}</span></div>`).join(''):'<p class="empty">Powiadomienia pojawią się tu po dostarczeniu.</p>'}</section>`;
+}
+function serviceForm(id, repeat=false) {
   const car = current();
   if (!car) return;
   const item = car.service?.find(entry => entry.id===id);
-  openForm(item ? 'Edytuj przypomnienie' : 'Dodaj przypomnienie serwisowe',
-    input('Nazwa','name',item?.name ?? 'Wymiana oleju','required maxlength="70"')+
-    input('Termin (opcjonalnie)','date',item?.date,'type="date"')+
-    input('Przebieg docelowy (opcjonalnie)','odometer',item?.odometer,'type="number" min="0" max="9999999"')+
-    '<p class="sub">Ustaw termin, przebieg docelowy lub oba. Przebieg możesz aktualizować w garażu i przy tankowaniu.</p>',
+  openForm(item ? 'Edytuj przypomnienie' : repeat?'Nowe przypomnienie':'Dodaj termin',
+    input('Nazwa','name',item?.name ?? '','required maxlength="70" placeholder="np. Wymiana oleju"')+
+    `<label>Kategoria<select name="category">${serviceCategories.map(category=>`<option ${category===item?.category?'selected':''}>${category}</option>`).join('')}</select></label>
+    <label>Typ<select name="repeatUnit" id="repeat-type" aria-label="Typ"><option value="">Jednorazowe</option><option value="km" ${(item?.repeatUnit==='km'||(!item&&repeat))?'selected':''}>Co X km</option><option value="days" ${item?.repeatUnit==='days'?'selected':''}>Co X dni</option><option value="weeks" ${item?.repeatUnit==='weeks'?'selected':''}>Co X tygodni</option></select></label>
+    <div id="repeat-value">${input('Powtarzaj co','repeatEvery',item?.repeatEvery,'type="number" min="1" max="9999999"')}</div>
+    <div id="target-date">${input('Pierwszy termin','date',item?.date,'type="date"')}</div>
+    <div id="target-km">${input('Pierwszy przebieg docelowy (km)','odometer',item?.odometer,'type="number" min="0" max="9999999"')}</div>
+    <label id="lead-time">Powiadomienie<select name="lead" aria-label="Powiadomienie"><option value="">Domyślnie: 7 i 1 dzień przed</option>${[14,7,3].map(lead=>`<option value="${lead}" ${lead===item?.lead?'selected':''}>${lead} dni przed</option>`).join('')}</select></label>`,
     values => {
       const name = values.name.trim();
-      if (!name || (!values.date && !values.odometer)) throw new Error('Podaj nazwę oraz datę lub przebieg.');
-      if (values.odometer && !/^\d{1,7}$/.test(values.odometer)) throw new Error('Podaj przebieg w pełnych kilometrach.');
-      const updated = {id:item?.id ?? newId(),name,date:values.date || null,odometer:values.odometer ? Number(values.odometer) : null};
+      const unit = values.repeatUnit || '';
+      const interval = Number(values.repeatEvery);
+      const usesDate = unit !== 'km';
+      const usesMileage = !unit || unit === 'km';
+      const intervalDays = unit === 'weeks' ? interval*7 : interval;
+      let date = usesDate ? values.date || null : null;
+      let odometer = usesMileage && values.odometer != null && values.odometer !== '' ? Number(values.odometer) : null;
+      if (!name) throw new Error('Podaj nazwę.');
+      if (unit && (!Number.isInteger(interval) || interval < 1 || interval > (unit==='km'?9999999:unit==='weeks'?520:3650))) throw new Error('Podaj poprawny odstęp powtórzeń.');
+      if (unit === 'km' && odometer == null && currentMileage(car) != null) odometer = currentMileage(car)+interval;
+      if ((unit === 'days' || unit === 'weeks') && !date) date = addDays(today(),intervalDays);
+      if (!date && odometer == null) throw new Error('Podaj pierwszy termin lub przebieg.');
+      if (odometer != null && (!Number.isInteger(odometer) || odometer < 0 || odometer > 9999999)) throw new Error('Podaj poprawny przebieg.');
+      const updated = {...item,id:item?.id ?? newId(),name,date,odometer,category:values.category,
+        repeatUnit:unit || null,repeatEvery:unit ? interval : null,lead:usesDate && values.lead ? Number(values.lead) : null};
       change(next => {
         const stored = next.cars.find(entry => entry.id===car.id);
         const service = stored.service ?? [];
@@ -380,6 +448,17 @@ function serviceForm(id) {
       const stored = next.cars.find(entry => entry.id===car.id);
       stored.service = stored.service.filter(entry => entry.id!==id);
     } : undefined);
+  const type = $('repeat-type');
+  const updateFields = () => {
+    const visibility = {'repeat-value':!!type.value,'target-date':type.value!=='km',
+      'target-km':!type.value || type.value==='km','lead-time':type.value!=='km'};
+    for (const [id,visible] of Object.entries(visibility)) {
+      $(id).hidden = !visible;
+      $(id).querySelector('input, select').disabled = !visible;
+    }
+  };
+  type.onchange = updateFields;
+  updateFields();
 }
 const moreLinks = [
   {route:'cars', icon:'car', detail:'Twoje samochody'},
@@ -392,6 +471,15 @@ function morePage() {
       <a class="card more-card" href="#${route}">
         ${badge(icon)}<h2>${routeNames[route]}</h2><p class="sub">${detail}</p>
       </a>`).join('')}</div>`;
+}
+function urgentDeadline(car) {
+  const candidates = Object.entries(types).map(([key,type])=>({name:type.name,date:car[key]}));
+  for (const item of car.service ?? []) {
+    if (!item.completed && item.date) candidates.push({name:item.name,date:reminderTarget(item,currentMileage(car)).date});
+  }
+  const upcoming = candidates.filter(item=>item.date && daysUntil(item.date)>=0 && daysUntil(item.date)<=14)
+    .sort((a,b)=>a.date.localeCompare(b.date))[0];
+  return upcoming ? `<section class="urgent" role="status">${badge('bell','orange')}<div><h2>${esc(upcoming.name)} · ${status(upcoming.date)[0]}</h2><p class="sub">${dateLabel(upcoming.date)}</p></div><span class="pill amber">Pilne</span></section>` : '';
 }
 function render() {
   const car = current();
@@ -413,15 +501,23 @@ function render() {
   $('plate').textContent = car?.registration ?? '';
   const mileage = car ? currentMileage(car) : null;
   $('vehicle-detail').textContent = car ? [car.year,car.fuel,mileage == null ? '' : fuelNumber(mileage,0)+' km'].filter(Boolean).join(' · ') : '';
-  const contextualActions = {cars:'car',cards:'loyalty',fuel:'tank',dates:'service',reminders:'service'};
+  const brand = brandFor(car);
+  const [mark,color] = vehicleBrands[brand] ?? vehicleBrands.Inna;
+  const brandButton = $('brand-button');
+  brandButton.innerHTML = mark ? `<span>${mark}</span>` : icon('car');
+  brandButton.style.setProperty('--brand',color);
+  brandButton.dataset.action = car ? 'car:'+car.id : 'car';
+  const driving = car ? drivingForCar() : null;
+  $('header-metrics').innerHTML = car ? `<div><span>Spalanie</span><strong>${driving ? fuelNumber(driving.litersPer100)+' l/100' : '—'}</strong></div><div><span>Ten miesiąc</span><strong>${money(total(monthItems()))}</strong></div>` : '';
+  const contextualActions = {cars:'car',cards:'loyalty',fuel:'tank',dates:'service',reminders:'repeat-service'};
   $('header-add').innerHTML = button(!car && route !== 'cards' ? 'car' : contextualActions[route] ?? 'expense','Dodaj','plus',true);
   const pages = {
     cars:garage,
     expenses:() => expensePage(car),
     dates:() => `<h1 class="sr-only">Terminy</h1>`+(car
-      ? `<div class="dashboard-grid"><div><section class="card timeline"><h2>Terminy samochodu</h2>${deadlineRows(car,true)}</section>${serviceSection(car)}</div><section class="card quick-panel"><h2>Powiadomienia</h2><a class="quiet" href="#reminders">Przypomnienia</a><a class="quiet" href="#settings">Ustawienia powiadomień</a></section></div>` : noCar()),
+      ? `${urgentDeadline(car)}<div class="dashboard-grid"><div><section class="card timeline"><h2>Terminy samochodu</h2>${deadlineRows(car,true)}</section>${serviceSection(car)}${completedServices(car)}</div><section class="card quick-panel"><h2>Powiadomienia</h2><a class="quiet" href="#reminders">Przypomnienia</a><a class="quiet" href="#settings">Ustawienia powiadomień</a></section></div>` : noCar()),
     reminders:() => `<h1 class="sr-only">Przypomnienia</h1>`+(car
-      ? `<div class="dashboard-grid"><div>${serviceSection(car,'Aktywne przypomnienia')}</div><section class="card quick-panel"><h2>Powiadomienia</h2><p class="sub">Terminy OC, przeglądu i serwisu.</p><button class="button secondary spaced" data-action="reminder-settings">Ustawienia powiadomień</button></section></div>` : noCar()),
+      ? `<div class="dashboard-grid"><div>${serviceSection(car,true)}${notificationHistory(car)}</div><section class="card quick-panel"><h2>Powiadomienia</h2><p class="sub">Terminy OC, przeglądu i serwisu.</p><button class="button secondary spaced" data-action="reminder-settings">Ustawienia powiadomień</button></section></div>` : noCar()),
     stats:() => stats(car),
     cards:cardsPage,
     fuel:fuelPage,
@@ -468,22 +564,40 @@ const input = (label,name,value='',attrs='') => `<label>${label}<input name="${n
 function carForm(id) {
   const car = data.cars.find(item => item.id===id);
   openForm(car?'Edytuj samochód':'Dodaj samochód',
+    `<fieldset class="brand-picker"><legend>Wybierz markę pojazdu</legend><div class="brand-grid">
+    ${Object.entries(vehicleBrands).map(([brand,[mark,color]])=>`<label class="brand-option"><input type="radio" name="brand" value="${brand}" ${brand===brandFor(car)?'checked':''}><span style="--brand:${color}"><strong>${mark || icon('car')}</strong>${brand}</span></label>`).join('')}</div></fieldset>`+
     input('Marka i model','name',car?.name,'required maxlength="70" placeholder="np. Toyota Corolla"')+
     input('Numer rejestracyjny (opcjonalnie)','registration',car?.registration,'maxlength="16"')+
     input('Rok produkcji (opcjonalnie)','year',car?.year,`type="number" min="1886" max="${new Date().getFullYear()+1}"`)+
     `<label>Typ paliwa<select name="fuel"><option value="">Wybierz paliwo</option>${fuels.map(fuel => `<option ${car?.fuel===fuel?'selected':''}>${fuel}</option>`).join('')}</select></label>`+
-    input('Przebieg (opcjonalnie)','odometer',car?.odometer,'type="number" min="0" max="9999999"'),
+    input('Przebieg (opcjonalnie)','odometer',car?.odometer,'type="number" min="0" max="9999999"')+
+    `<fieldset><legend>Dane pojazdu</legend>${Object.entries(vehicleFields).map(([key,label])=>input(label,key,car?.[key],key==='vin'?'maxlength="17"':'maxlength="70"')).join('')}
+    ${input('Norma spalania (l/100 km)','fuelTarget',car?.fuelTarget,'type="number" step="0.1" min="0.1" max="100"')}</fieldset>`,
     values => {
       const name = values.name.trim();
       if (!name) throw new Error('Wpisz markę i model.');
+      const fuelTarget = values.fuelTarget ? Number(values.fuelTarget) : null;
+      if (fuelTarget != null && (!Number.isFinite(fuelTarget) || fuelTarget < .1 || fuelTarget > 100)) throw new Error('Podaj poprawną normę spalania.');
       if (values.odometer && !/^\d{1,7}$/.test(values.odometer)) throw new Error('Podaj przebieg w pełnych kilometrach.');
       change(next => {
-        const updated = {...car,id:car?.id ?? newId(),name,registration:values.registration.trim().toUpperCase(),year:values.year,fuel:values.fuel || '',odometer:values.odometer ? Number(values.odometer) : null};
+        const updated = {...car,id:car?.id ?? newId(),name,registration:values.registration.trim().toUpperCase(),year:values.year,fuel:values.fuel || '',odometer:values.odometer ? Number(values.odometer) : null,
+          brand:values.brand,fuelTarget,...Object.fromEntries(Object.keys(vehicleFields).map(key=>[key,values[key].trim()]))};
         if (car) next.cars = next.cars.map(item => item.id===id ? updated : item);
         else { next.cars.push(updated); next.active = updated.id; }
       });
     });
+  const nameInput = $('form').elements.namedItem('name');
+  let previousBrand = car && brandFor(car) !== 'Inna' ? brandFor(car) : '';
+  $('form').querySelector('.brand-grid').addEventListener('change', event => {
+    const next = event.target.value === 'Inna' ? '' : event.target.value;
+    if (!nameInput.value || nameInput.value === previousBrand) nameInput.value = next;
+    else if (previousBrand && nameInput.value.startsWith(previousBrand+' ')) {
+      nameInput.value = [next,nameInput.value.slice(previousBrand.length).trim()].filter(Boolean).join(' ');
+    }
+    previousBrand = next;
+  });
 }
+
 function expenseForm(id,tank=false) {
   const car = current();
   if (!car) return;
@@ -496,6 +610,7 @@ function expenseForm(id,tank=false) {
     `<label>Kategoria<select name="category" id="expense-category">${categories.map(category => `<option ${item?.category===category?'selected':''}>${category}</option>`).join('')}</select></label></div>`+
     input('Data wydatku','date',item?.date ?? today(),'type="date" required')+
     input('Opis (opcjonalnie)','note',item?.note,'maxlength="120"')+
+    `<div id="general-mileage">${input('Przebieg (opcjonalnie)','generalOdometer',item?.odometer,'type="number" min="0" max="9999999"')}</div>`+
     `<fieldset id="tank-fields"><legend>Tankowanie</legend>
     <label>Paliwo<select name="fuel"><option value="">Wybierz paliwo</option>${fuels.map(fuel => `<option ${(item?.fuel || car.fuel)===fuel?'selected':''}>${fuel}</option>`).join('')}</select></label>
     <p class="sub">Wpisz dwie wartości: kwotę, litry lub cenę za litr. Trzecia wyliczy się automatycznie.</p>
@@ -523,6 +638,10 @@ function expenseForm(id,tank=false) {
       const cents = Math.round(Number(raw.replace(',','.'))*100);
       if (cents <= 0) throw new Error('Kwota musi być większa od zera.');
       const fuelDetails = {};
+      if (values.category !== 'Paliwo' && values.generalOdometer) {
+        if (!/^\d{1,7}$/.test(values.generalOdometer)) throw new Error('Podaj przebieg w pełnych kilometrach.');
+        fuelDetails.odometer = Number(values.generalOdometer);
+      }
       if (values.category === 'Paliwo' && (tank || values.liters || values.odometer || values.station?.trim() || values.full)) {
         const volume = (values.liters || '').trim();
         const liters = Number(volume.replace(',','.'));
@@ -570,6 +689,8 @@ function expenseForm(id,tank=false) {
   workshopChoice.addEventListener('change', updateFields);
   updateFields();
   function updateFields() {
+    $('general-mileage').hidden = category.value === 'Paliwo';
+    form.elements.namedItem('generalOdometer').disabled = $('general-mileage').hidden;
     tankFields.hidden = tankFields.disabled = category.value !== 'Paliwo';
     workshopFields.hidden = workshopFields.disabled = category.value !== 'Serwis';
     workshopName.hidden = workshopChoice.value !== 'new';
@@ -650,6 +771,11 @@ window.validateBackup = raw => {
           (car.fuel != null && car.fuel !== '' && !fuels.includes(car.fuel)) || (car.inspection != null && !validDate(car.inspection)) || (car.insurance != null && !validDate(car.insurance))) return false;
       const validKm = value => Number.isInteger(value) && value >= 0 && value <= 9999999;
       if (car.odometer != null && !validKm(car.odometer)) return false;
+      if (car.brand != null && !Object.prototype.hasOwnProperty.call(vehicleBrands,car.brand)) return false;
+      if (car.fuelTarget != null && (typeof car.fuelTarget !== 'number' || car.fuelTarget < .1 || car.fuelTarget > 100)) return false;
+      for (const key of Object.keys(vehicleFields)) {
+        if (car[key] != null && (typeof car[key] !== 'string' || car[key].length > (key==='vin'?17:70))) return false;
+      }
       if (car.service != null) {
         if (!Array.isArray(car.service)) return false;
         const serviceIds = new Set();
@@ -657,6 +783,16 @@ window.validateBackup = raw => {
           if (!item || !validId(item.id) || serviceIds.has(item.id) || typeof item.name !== 'string' ||
               !item.name.trim() || item.name.length > 70 || (item.date == null && item.odometer == null) ||
               (item.date != null && !validDate(item.date)) || (item.odometer != null && !validKm(item.odometer))) return false;
+          if (item.completed != null && !validDate(item.completed)) return false;
+          if (item.disabled != null && typeof item.disabled !== 'boolean') return false;
+          if (item.category != null && !serviceCategories.includes(item.category)) return false;
+          if (item.lead != null && ![14,7,3].includes(item.lead)) return false;
+          if (item.repeatUnit != null) {
+            const limits = {km:9999999,days:3650,weeks:520};
+            if (!Object.prototype.hasOwnProperty.call(limits,item.repeatUnit) || !Number.isInteger(item.repeatEvery) ||
+                item.repeatEvery < 1 || item.repeatEvery > limits[item.repeatUnit] ||
+                (item.repeatUnit==='km' ? item.odometer == null : item.date == null)) return false;
+          }
           serviceIds.add(item.id);
         }
       }
@@ -670,6 +806,7 @@ window.validateBackup = raw => {
           typeof item.note !== 'string' || item.note.length > 120 ||
           (item.workshop != null && (item.category !== 'Serwis' || typeof item.workshop !== 'string' ||
             !item.workshop.trim() || item.workshop.length > 80))) return false;
+      if (item.odometer != null && (!Number.isInteger(item.odometer) || item.odometer < 0 || item.odometer > 9999999)) return false;
       if (item.fuel != null && (!fuels.includes(item.fuel) || item.category !== 'Paliwo' ||
           typeof item.liters !== 'number' || item.liters <= 0 || item.liters >= 10000 ||
           (!Number.isInteger(item.odometer) || item.odometer < 0 || item.odometer > 9999999) ||
@@ -724,7 +861,14 @@ document.addEventListener('click',event => {
   if (name==='nearby') native.nearbyStations();
   if (name==='loyalty') loyaltyForm(id);
   if (name==='show-card') showCard(id);
-  if (name==='service') serviceForm(id);
+  if (name==='service' || name==='repeat-service') serviceForm(id,name==='repeat-service');
+  if (['complete-service','reopen-service','toggle-service'].includes(name)) run(next => {
+    const item = next.cars.find(car => car.id===next.active)?.service?.find(entry => entry.id===id);
+    if (!item) return;
+    if (name==='toggle-service') item.disabled = !item.disabled;
+    else if (name==='complete-service') item.completed = today();
+    else delete item.completed;
+  });
   if (name==='skip-tank') skipTankForm(id);
   if (name==='favorite') run(next => {
     const chosen = next.cards.find(item => item.id===id);

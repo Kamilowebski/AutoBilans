@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#f4f7f9">
+<meta name="theme-color" content="#0f172a">
 <meta name="description" content="AutoBilans – wydatki, terminy i statystyki Twoich samochodów.">
 <link rel="stylesheet" href="style.css">
 <script defer src="app.js"></script>
@@ -12,8 +12,9 @@
 <body>
 <header class="car-header">
   <div class="topbar">
-    <div class="vehicle"><div class="vehicle-title"><div id="picker"></div><span id="plate" class="pill blue" hidden></span></div><div class="sub" id="vehicle-detail"></div></div>
-    <div class="header-actions"><div id="header-add"></div><a class="icon-button" href="#more" aria-label="Więcej"><i data-icon="more"></i></a></div>
+    <svg class="car-silhouette" viewBox="0 0 260 100" aria-hidden="true"><path fill="currentColor" d="M25 51h34q20-35 52-35h39q31 0 53 35h28a13 13 0 0 1 13 13v13H15V63a12 12 0 0 1 10-12z"/><path fill="#14253c" d="M73 50q16-26 39-26h18l-7 26zm61 0 7-26h11q21 0 38 26z"/><circle cx="60" cy="78" r="15" fill="#14253c" stroke="currentColor" stroke-width="4"/><circle cx="198" cy="78" r="15" fill="#14253c" stroke="currentColor" stroke-width="4"/></svg>
+    <div class="vehicle"><button id="brand-button" class="brand-control" type="button" aria-label="Wybierz markę pojazdu" data-action="car"><i data-icon="car"></i></button><div class="vehicle-copy"><div class="vehicle-title"><div id="picker"></div><span id="plate" class="pill blue" hidden></span></div><div class="sub" id="vehicle-detail"></div></div></div>
+    <div class="header-right"><div id="header-metrics" class="header-metrics"></div><div class="header-actions"><div id="header-add"></div><a class="icon-button" href="#more" aria-label="Więcej"><i data-icon="more"></i></a></div></div>
   </div>
   <div class="tabs-scroll"><nav aria-label="Zakładki">
     <a href="#expenses"><i data-icon="wallet"></i>Wydatki</a>

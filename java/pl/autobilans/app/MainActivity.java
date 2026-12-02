@@ -51,10 +51,10 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(0xffffffff);
+        getWindow().setStatusBarColor(0xff0f172a);
         getWindow().setNavigationBarColor(0xfff4f7f9);
         getWindow().getDecorView().setSystemUiVisibility(
-            android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         fuelStations = new FuelStations(getSystemService(LocationManager.class));
         records = getSharedPreferences("autobilans", MODE_PRIVATE);
         pendingScreen = screenFor(getIntent().getAction());
@@ -273,6 +273,7 @@ public final class MainActivity extends Activity {
     public final class Bridge {
         @JavascriptInterface public String load() { return records.getString("data", ""); }
         @JavascriptInterface public boolean store(String json) { return save(json); }
+        @JavascriptInterface public String notificationHistory() { return DeadlineReminders.history(MainActivity.this); }
         @JavascriptInterface public boolean remindersEnabled() { return DeadlineReminders.enabled(MainActivity.this); }
         @JavascriptInterface public void reminderSettings() { runOnUiThread(() -> notificationSettings()); }
         @JavascriptInterface public String version() {
