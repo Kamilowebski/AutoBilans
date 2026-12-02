@@ -355,11 +355,29 @@ function currentMileage(car) {
 }
 const serviceCategories = ['Serwis','Przegląd','Ubezpieczenie','Opony','Inne'];
 const vehicleBrands = {
-  Toyota:['TO','#c51a37'], BMW:['BMW','#0066af'], Audi:['AU','#ad1630'],
-  Volkswagen:['VW','#16497b'], Ford:['FORD','#214f84'], Škoda:['ŠK','#42762c'], Inna:['','#53647c']
+  'Alfa Romeo':['AR','#a51a37'], Audi:['AU','#ad1630'], BMW:['BMW','#0066af'],
+  BYD:['BYD','#a22332'], Chevrolet:['CH','#83641a'], Citroën:['CI','#a62938'],
+  Cupra:['CU','#815640'], Dacia:['DA','#44633d'], Dodge:['DO','#a62430'],
+  DS:['DS','#55435b'], Fiat:['FI','#aa1936'], Ford:['FORD','#214f84'],
+  Honda:['HO','#af2635'], Hyundai:['HY','#154586'], Jaguar:['JA','#24594e'],
+  Jeep:['JP','#575f37'], Kia:['KIA','#263550'], 'Land Rover':['LR','#236044'],
+  Lexus:['LX','#384557'], Mazda:['MZ','#853143'], Mercedes:['MB','#455366'],
+  MG:['MG','#a52436'], MINI:['MINI','#263550'], Mitsubishi:['MI','#a72433'],
+  Nissan:['NI','#943047'], Opel:['OP','#775d14'], Peugeot:['PE','#243958'],
+  Porsche:['PO','#844136'], Renault:['RE','#6e5912'], Saab:['SA','#155a78'],
+  SEAT:['SE','#a33437'], Škoda:['ŠK','#42762c'], Smart:['SM','#355468'],
+  Subaru:['SU','#24538c'], Suzuki:['SZ','#20588a'], Tesla:['TE','#a52436'],
+  Toyota:['TO','#c51a37'], Volkswagen:['VW','#16497b'], Volvo:['VO','#455e78'],
+  Inna:['','#53647c']
 };
+const normalizeBrand = value => value.trim().toLocaleLowerCase('pl').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 function brandFor(car) {
-  return car?.brand || Object.keys(vehicleBrands).find(name=>car?.name.toLocaleLowerCase('pl').startsWith(name.toLocaleLowerCase('pl'))) || 'Inna';
+  if (car?.brand) return car.brand;
+  const name = normalizeBrand(car?.name ?? '');
+  return Object.keys(vehicleBrands).find(brand => {
+    const prefix = normalizeBrand(brand);
+    return name === prefix || name.startsWith(prefix+' ');
+  }) || 'Inna';
 }
 const vehicleFields = {engine:'Silnik', transmission:'Skrzynia biegów', vin:'VIN', color:'Kolor'};
 const addDays = (date,days) => {
@@ -564,8 +582,10 @@ const input = (label,name,value='',attrs='') => `<label>${label}<input name="${n
 function carForm(id) {
   const car = data.cars.find(item => item.id===id);
   openForm(car?'Edytuj samochód':'Dodaj samochód',
-    `<fieldset class="brand-picker"><legend>Wybierz markę pojazdu</legend><div class="brand-grid">
-    ${Object.entries(vehicleBrands).map(([brand,[mark,color]])=>`<label class="brand-option"><input type="radio" name="brand" value="${brand}" ${brand===brandFor(car)?'checked':''}><span style="--brand:${color}"><strong>${mark || icon('car')}</strong>${brand}</span></label>`).join('')}</div></fieldset>`+
+    `<fieldset class="brand-picker"><legend>Wybierz markę pojazdu</legend>
+    <label>Szukaj marki<input id="brand-search" type="search" placeholder="np. Peugeot" autocomplete="off"></label>
+    <div class="brand-grid">
+    ${Object.entries(vehicleBrands).map(([brand,[mark,color]])=>`<label class="brand-option" data-brand="${brand}"><input type="radio" name="brand" value="${brand}" ${brand===brandFor(car)?'checked':''}><span style="--brand:${color}"><strong>${mark || icon('car')}</strong>${brand}</span></label>`).join('')}</div><p id="brand-empty" class="sub" role="status" hidden>Brak pasujących marek. Wyczyść wyszukiwanie, aby wybrać opcję „Inna”.</p></fieldset>`+
     input('Marka i model','name',car?.name,'required maxlength="70" placeholder="np. Toyota Corolla"')+
     input('Numer rejestracyjny (opcjonalnie)','registration',car?.registration,'maxlength="16"')+
     input('Rok produkcji (opcjonalnie)','year',car?.year,`type="number" min="1886" max="${new Date().getFullYear()+1}"`)+
@@ -588,7 +608,20 @@ function carForm(id) {
     });
   const nameInput = $('form').elements.namedItem('name');
   let previousBrand = car && brandFor(car) !== 'Inna' ? brandFor(car) : '';
-  $('form').querySelector('.brand-grid').addEventListener('change', event => {
+  const grid = $('form').querySelector('.brand-grid');
+  $('brand-search').addEventListener('input', event => {
+    const query = normalizeBrand(event.target.value);
+    let matches = 0;
+    for (const option of grid.children) {
+      option.hidden = !normalizeBrand(option.dataset.brand).includes(query);
+      if (!option.hidden) matches++;
+    }
+    $('brand-empty').hidden = matches > 0;
+    grid.scrollTop = 0;
+  });
+  const selectedBrand = grid.querySelector('input:checked')?.parentElement;
+  if (car && selectedBrand) grid.scrollTop = selectedBrand.offsetTop - grid.offsetTop;
+  grid.addEventListener('change', event => {
     const next = event.target.value === 'Inna' ? '' : event.target.value;
     if (!nameInput.value || nameInput.value === previousBrand) nameInput.value = next;
     else if (previousBrand && nameInput.value.startsWith(previousBrand+' ')) {

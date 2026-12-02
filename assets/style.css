@@ -237,7 +237,7 @@ dialog[open] #form { animation: fade-up .3s cubic-bezier(.22,1,.36,1) both; }
 .toggle[aria-checked=true] { background: #2563eb; }
 .toggle[aria-checked=true]::after { transform: translateX(18px); }
 .reminder-actions { max-width: 52%; }
-.brand-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+.brand-grid { max-height: 220px; overflow-y: auto; overscroll-behavior: contain; padding: 3px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
 .brand-option { position: relative; display: block; min-width: 0; cursor: pointer; }
 #form .brand-option input { position: absolute; width: 1px; min-height: 1px; height: 1px; opacity: 0; }
 .brand-option > span { display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 62px; padding: 5px 2px; border: 1px solid var(--line); border-radius: 10px; color: #475569; font-size: .72rem; overflow-wrap: anywhere; transition: border-color .15s,transform .15s; }
